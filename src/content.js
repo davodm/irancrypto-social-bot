@@ -64,7 +64,7 @@ async function daily() {
   const coins = byVolume(await getPopular(), "popular");
   const total = sum(coins, (c) => c.irr.volume);
   const top = rank(coins.slice(0, 3).map((c) => `${c.name_en}: ${irr(c.irr.volume)}`));
-  const image = await coinTable("Daily Recap", `Total traded volume (24h): ${irr(total, 0)}`, coins, "daily.jpg");
+  const image = await coinTable("Daily Recap", `Total traded volume (24h): ${irr(total)}`, coins, "daily.jpg");
   const hook = await openingLine(`Daily trading volume recap. Most traded: ${coins[0].name_en}.`);
 
   return {
@@ -122,7 +122,7 @@ async function weekly() {
   const coinTotal = sum(coins, (c) => c.irr.volume);
 
   const images = [
-    await coinTable("Weekly Recap", `Total traded volume in past week: ${irr(coinTotal, 0)}`, coins, "weekly-coins.jpg"),
+    await coinTable("Weekly Recap", `Total traded volume in past week: ${irr(coinTotal)}`, coins, "weekly-coins.jpg"),
     await createImage(
       "table-exchange-dark",
       {
@@ -157,7 +157,7 @@ async function monthly() {
     "table-exchange-dark",
     {
       title: "Exchanges Monthly Recap",
-      subtitle: `Total traded volume in past month: ${irr(total, 0)}`,
+      subtitle: `Total traded volume in past month: ${irr(total)}`,
       exchanges: exchanges.map((e) => ({ name: e.name_en, volume: irr(e.volume), logo: asset(e.logo) })),
       lastUpdate: tehranDate(1),
     },

@@ -28,7 +28,7 @@ export async function openingLine(facts) {
     if (!response.ok) throw new Error(`${response.status} ${(await response.text()).slice(0, 200)}`);
 
     const line = (await response.json()).choices?.[0]?.message?.content?.trim().replace(/^["']|["']$/g, "") ?? "";
-    return line.length <= 90 && !/[\d#\n*]/.test(line) && !LINK.test(line) ? line : "";
+    return line.length <= 120 && !/[\d#\n*]/.test(line) && !LINK.test(line) ? line : "";
   } catch (error) {
     console.warn(`No AI opening line: ${error.message}`);
     return "";
