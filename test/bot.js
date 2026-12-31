@@ -50,3 +50,9 @@ test("local images are inlined", () => {
   const html = renderTemplate("table-coin", { theme: { logo: "logo-footer-dark.png" }, tokens: [] });
   assert.doesNotMatch(html, /\.\.\/images/);
 });
+
+test("recap slide renders bars and price table", () => {
+  const html = renderTemplate("slide", { bars: [{ name: "Saraf", width: 50 }], prices: [{ name: "Bitcoin", range: "7.4%" }] });
+  assert.match(html, /width: 50%/);
+  assert.match(html, /7\.4%/);
+});

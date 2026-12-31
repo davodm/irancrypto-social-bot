@@ -10,8 +10,8 @@ Runs at 09:00 Tehran time. All text and images are in English.
 |-----|------|----------|---------|
 | `daily` | Every day | X, Telegram | Top 10 coins by volume |
 | `rate` | Every day | X, Telegram | Implied rial per dollar (IRR price / USD price) |
-| `weekly` | Saturday | Instagram, Telegram | Top coins and exchange market share |
-| `monthly` | 1st of the month | Instagram, Telegram | Exchange leaderboard; exchanges without a volume are left out |
+| `weekly` | Saturday | Instagram, Telegram | 3-slide carousel: exchange volume and share, top coins, price range |
+| `monthly` | 1st of the month | Instagram, Telegram | Same carousel over 30 days |
 
 AI writes only the opening line. If it fails, the post goes out without it. X text carries no links, because X charges more for posts with a URL.
 

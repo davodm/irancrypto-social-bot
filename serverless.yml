@@ -38,7 +38,7 @@ provider:
 functions:
   publisher:
     handler: index.handler
-    timeout: 120
+    timeout: 180
     # An AWS retry would post twice; rerun a failed job by hand with {"job": "daily"}
     maximumRetryAttempts: 0
     layers:
