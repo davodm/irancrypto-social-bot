@@ -48,6 +48,8 @@ functions:
       - schedule: cron(30 5 * * ? *)
     environment:
       FUNCTION_NAME: publisher
+      # ponytail: the Chromium v143 layer doesn't know Node 26 and skips its system libraries; drop with a v158+ layer
+      AWS_LAMBDA_JS_RUNTIME: nodejs24.x
       # IranCrypto API access
       IRANCRYPTO_API_KEY: ${env:IRANCRYPTO_API_KEY}
       # Postiz publishing
