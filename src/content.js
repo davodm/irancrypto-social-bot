@@ -31,15 +31,6 @@ function byVolume(data, label) {
   return coins;
 }
 
-/** Exchanges with a reported volume. A null volume means no data, never zero. */
-async function exchangeRanking(interval) {
-  const data = await getRecap("exchange", interval);
-  const exchanges = data.filter((e) => e.volume != null).sort((a, b) => b.volume - a.volume);
-  const total = sum(exchanges, (e) => e.volume);
-  if (!total) throw new Error(`${interval} exchange recap: no volume reported`);
-  return { exchanges: exchanges.slice(0, 5), total };
-}
-
 const coinRow = (coin) => ({
   name: coin.name_en,
   price: "$" + numFormat(coin.usd?.price_avg ?? coin.usd?.price ?? 0),
@@ -115,31 +106,78 @@ async function rate() {
   };
 }
 
-async function weekly() {
-  const coins = byVolume(await getRecap("coin", "weekly"), "weekly coin recap");
-  const { exchanges, total } = await exchangeRanking("weekly");
-  const share = (e) => `${((e.volume / total) * 100).toFixed(1)}%`;
-  const coinTotal = sum(coins, (c) => c.irr.volume);
+/** Swing between the period low and high, in percent */
+const swing = (p) => ((p.price_max - p.price_min) / p.price_min) * 100;
+const percent = (value) => `${value.toFixed(1)}%`;
 
-  const images = [
-    await coinTable("Weekly Recap", `Total traded volume in past week: ${irr(coinTotal)}`, coins, "weekly-coins.jpg"),
-    await createImage(
-      "table-exchange-dark",
-      {
-        title: "Exchange Market Share",
-        subtitle: "Past week, by traded volume",
-        exchanges: exchanges.map((e) => ({ name: e.name_en, volume: share(e), logo: asset(e.logo) })),
-        lastUpdate: tehranDate(1),
-      },
-      "weekly-share.jpg"
-    ),
+/** Bar rows scaled to the first (largest) item */
+const toBars = (items, pick, text) =>
+  items.slice(0, 7).map((item) => ({
+    name: item.name_en,
+    icon: asset(item.icon ?? item.logo),
+    text: text(item),
+    width: (pick(item) / pick(items[0])) * 100,
+  }));
+
+/** Three-slide carousel (exchanges, coins, price range) for "weekly" or "monthly" */
+async function recap(interval, label, days) {
+  const coins = byVolume(await getRecap("coin", interval), `${interval} coin recap`);
+  // A null volume means no data, never zero
+  const exchanges = (await getRecap("exchange", interval)).filter((e) => e.volume > 0).sort((a, b) => b.volume - a.volume);
+  const total = sum(exchanges, (e) => e.volume);
+  if (!total) throw new Error(`${interval} exchange recap: no volume reported`);
+  const share = (e) => percent((e.volume / total) * 100);
+
+  const usdt = coins.find((c) => c.symbol === "USDT")?.irr;
+  const tether = usdt?.price_min > 0 && {
+    low: Math.round(usdt.price_min).toLocaleString("en-US"),
+    high: Math.round(usdt.price_max).toLocaleString("en-US"),
+    range: percent(swing(usdt)),
+  };
+  const movers = coins
+    .slice(0, 10)
+    .filter((c) => c.symbol !== "USDT" && c.usd?.price_min > 0)
+    .sort((a, b) => swing(b.usd) - swing(a.usd))
+    .slice(0, 7);
+
+  const slides = [
+    {
+      title: `${label} on Exchanges`,
+      subtitle: `${irr(total)} traded in ${days} days`,
+      bars: toBars(exchanges, (e) => e.volume, (e) => `${irr(e.volume)} · ${share(e)}`),
+    },
+    {
+      title: "Most Traded Coins",
+      subtitle: `IRR volume, past ${days} days`,
+      bars: toBars(coins, (c) => c.irr.volume, (c) => irr(c.irr.volume)),
+    },
+    {
+      title: "Price Range",
+      subtitle: `Low and high, past ${days} days`,
+      tether,
+      prices: movers.map((c) => ({
+        name: c.name_en,
+        icon: asset(c.icon),
+        low: "$" + numFormat(c.usd.price_min),
+        high: "$" + numFormat(c.usd.price_max),
+        range: percent(swing(c.usd)),
+      })),
+    },
   ];
-  const hook = await openingLine(`Weekly recap. Top coin: ${coins[0].name_en}. Top exchange: ${exchanges[0].name_en}.`);
+
+  const images = [];
+  for (const [i, slide] of slides.entries()) {
+    const data = { ...slide, page: i + 1, lastUpdate: tehranDate(1) };
+    images.push(await createImage("slide", data, `${interval}-${i + 1}.jpg`));
+  }
+
+  const hook = await openingLine(`${label}ly recap. Top coin: ${coins[0].name_en}. Top exchange: ${exchanges[0].name_en}.`);
   const text = join(
     hook,
-    `📈 This week in Iran's crypto market`,
+    `📈 This ${label.toLowerCase()} in Iran's crypto market\nExchange volume: ${irr(total)}`,
+    `Top exchanges\n${rank(exchanges.slice(0, 3).map((e) => `${e.name_en}: ${irr(e.volume)} (${share(e)})`))}`,
     `Most traded\n${rank(coins.slice(0, 3).map((c) => `${c.name_en}: ${irr(c.irr.volume)}`))}`,
-    `Exchange share\n${rank(exchanges.slice(0, 3).map((e) => `${e.name_en}: ${share(e)}`))}`
+    tether && `Tether: ${tether.low} to ${tether.high} IRR`
   );
 
   return {
@@ -151,33 +189,7 @@ async function weekly() {
   };
 }
 
-async function monthly() {
-  const { exchanges, total } = await exchangeRanking("monthly");
-  const image = await createImage(
-    "table-exchange-dark",
-    {
-      title: "Exchanges Monthly Recap",
-      subtitle: `Total traded volume in past month: ${irr(total)}`,
-      exchanges: exchanges.map((e) => ({ name: e.name_en, volume: irr(e.volume), logo: asset(e.logo) })),
-      lastUpdate: tehranDate(1),
-    },
-    "monthly-exchanges.jpg"
-  );
-  const hook = await openingLine(`Monthly exchange leaderboard. Leader: ${exchanges[0].name_en}.`);
-  const text = join(
-    hook,
-    "🏆 Iran's exchange leaderboard, past month",
-    rank(exchanges.map((e) => `${e.name_en}: ${irr(e.volume)}`)),
-    `Total: ${irr(total)}`
-  );
-
-  return {
-    images: [image],
-    texts: {
-      instagram: join(text, "#Crypto #Iran #Exchange"),
-      telegram: join(text, `🖥 ${SITE}`),
-    },
-  };
-}
+const weekly = () => recap("weekly", "Week", 7);
+const monthly = () => recap("monthly", "Month", 30);
 
 export const JOBS = { daily, rate, weekly, monthly };
