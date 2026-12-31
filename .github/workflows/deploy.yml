@@ -73,6 +73,7 @@ jobs:
       run: npm run deploy
       env:
         STAGE: prod
+        SERVERLESS_ACCESS_KEY: ${{ secrets.SERVERLESS_ACCESS_KEY }}
         AWS_REGION: eu-west-1
         # Core
         IRANCRYPTO_API_KEY: ${{ secrets.IRANCRYPTO_API_KEY }}
