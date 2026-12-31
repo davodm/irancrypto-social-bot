@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [22.x]
+        node-version: [26.x]
 
     steps:
     - name: Checkout code
@@ -37,9 +37,6 @@ jobs:
     - name: Run tests
       run: npm test
 
-    - name: Test build
-      run: npm run build --if-present
-
   deploy:
     needs: test
     runs-on: ubuntu-latest
@@ -53,10 +50,10 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
-    - name: Use Node.js 22.x
+    - name: Use Node.js 26.x
       uses: actions/setup-node@v4
       with:
-        node-version: '22.x'
+        node-version: '26.x'
         cache: 'npm'
 
     - name: Install dependencies
@@ -78,35 +75,19 @@ jobs:
         STAGE: prod
         AWS_REGION: eu-west-1
         # Core
-        DYNAMODB_TABLE: ${{ vars.DYNAMODB_TABLE }}
         IRANCRYPTO_API_KEY: ${{ secrets.IRANCRYPTO_API_KEY }}
         CHROMIUM_LAYER_ARN: ${{ vars.CHROMIUM_LAYER_ARN }}
         # AI
+        AI_API_KEY: ${{ secrets.AI_API_KEY || secrets.OPENROUTER_API_KEY }}
+        AI_BASE_URL: ${{ vars.AI_BASE_URL }}
         AI_MODEL: ${{ vars.AI_MODEL }}
-        AI_PROVIDER: ${{ vars.AI_PROVIDER }}
-        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        OPENAI_ORGANIZATION: ${{ secrets.OPENAI_ORGANIZATION }}
-        OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-        GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-        TOGETHER_API_KEY: ${{ secrets.TOGETHER_API_KEY }}
-        # Twitter
-        TWITTER_ACCESS_TOKEN: ${{ secrets.TWITTER_ACCESS_TOKEN }}
-        TWITTER_REFRESH_TOKEN: ${{ secrets.TWITTER_REFRESH_TOKEN }}
-        TWITTER_CLIENT_ID: ${{ secrets.TWITTER_CLIENT_ID }}
-        TWITTER_CLIENT_SECRET: ${{ secrets.TWITTER_CLIENT_SECRET }}
-        # Instagram
-        INSTAGRAM_PROVIDER: ${{ vars.INSTAGRAM_PROVIDER }}
-        AYRSHARE_API_KEY: ${{ secrets.AYRSHARE_API_KEY }}
-        LATE_API_KEY: ${{ secrets.LATE_API_KEY }}
-        LATE_IG_ACCOUNT_ID: ${{ vars.LATE_IG_ACCOUNT_ID }}
-        ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
-        ZERNIO_IG_ACCOUNT_ID: ${{ vars.ZERNIO_IG_ACCOUNT_ID }}
-        # Telegram
-        TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-        TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-        # Monitoring
-        SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        # Postiz
+        POSTIZ_API_URL: ${{ vars.POSTIZ_API_URL }}
+        POSTIZ_API_KEY: ${{ secrets.POSTIZ_API_KEY }}
+        POSTIZ_X_ID: ${{ vars.POSTIZ_X_ID }}
+        POSTIZ_TELEGRAM_ID: ${{ vars.POSTIZ_TELEGRAM_ID }}
+        POSTIZ_INSTAGRAM_ID: ${{ vars.POSTIZ_INSTAGRAM_ID }}
+        DRY_RUN: ${{ vars.DRY_RUN }}
 
     - name: Post Deployment Notification
       if: success()

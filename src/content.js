@@ -1,386 +1,183 @@
-import { tweet } from "./twitter.js";
-import { publishImage } from "./instagram.js";
-import { writeTweet, writeCaption } from "./ai/index.js";
+/**
+ * One builder per job. Each returns { images: string[], texts: { channel: text } }.
+ * All numbers come from these templates; AI only writes the opening line.
+ */
+import { openingLine } from "./ai.js";
+import { getPopular, getRecap } from "./api.js";
 import { abbreviateNumber, numFormat } from "./number.js";
-import { createImageFromTemplate, getRandomTheme } from "./html.js";
-import { getENV } from "./env.js";
-import { postSuccess, postSkipped } from "./post-result.js";
-import TelegramBot from "node-telegram-bot-api";
-import moment from "moment";
+import { createImage } from "./html.js";
 
-const bot = new TelegramBot(getENV("TELEGRAM_BOT_TOKEN"));
+const SITE = "https://irancrypto.market";
+const DARK = { fg: "#FFF", sub: "#DCDCDC", pill: "rgba(217,217,217,0.1)", logo: "logo-footer-light.png" };
+const THEMES = [
+  { ...DARK, bg: "#003940", border: "#003940" },
+  { ...DARK, bg: "#141823", border: "#141823" },
+  { bg: "#FFF", fg: "#003940", sub: "#016A77", pill: "transparent", border: "#DCDCDC", logo: "logo-footer-dark.png" },
+];
 
-// Default line break style for tweets (CRLF for Twitter compatibility)
-const TWEET_LINE_BREAK = "\r\n";
+const tehranDate = (daysAgo = 0) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran" }).format(Date.now() - daysAgo * 86400000);
 
-/**
- * Build dynamic AI prompt for tweets with real data and date context
- * @param {string} type - Tweet type ('trends' or 'vol')
- * @param {Array} data - Popular items data
- * @param {number} totalVolIRR - Total volume in IRR
- * @returns {string} Dynamic prompt with real data
- */
-function buildTweetPrompt(type, data, totalVolIRR) {
-  const today = moment().format("MMMM D, YYYY");
-  const dayOfWeek = moment().format("dddd");
+const irr = (value, decimals = 1) => `${abbreviateNumber(Math.round(value), decimals, true)} IRR`;
+const sum = (items, pick) => items.reduce((total, item) => total + pick(item), 0);
+const asset = (path) => new URL(path, SITE).href;
+const rank = (lines) => lines.map((line, i) => `${i + 1}. ${line}`).join("\n");
+const join = (...blocks) => blocks.filter(Boolean).join("\n\n");
 
-  if (type === "trends") {
-    const top3 = data.slice(0, 3).map((item, i) => ({
-      rank: i + 1,
-      name: item.name_en,
-      symbol: item.symbol,
-      volume: abbreviateNumber(item.irr.volume, 1, true),
-    }));
-
-    return `Write a creative tweet about today's top 3 crypto trends in Iran.
-
-DATE: ${dayOfWeek}, ${today}
-PERIOD: Last 24 hours
-
-TOP 3 BY TRADING VOLUME:
-${top3.map(c => `${c.rank}. ${c.name} (${c.symbol}) - ${c.volume} IRR`).join("\n")}
-
-TOTAL MARKET VOLUME: ${abbreviateNumber(totalVolIRR, 1, true)} IRR
-
-Make it engaging - highlight the leader, mention the rankings, ask a question or add insight.
-Vary your style from previous posts - be creative!`;
-  }
-
-  if (type === "vol") {
-    return `Write a creative tweet about Iran's crypto trading volume today.
-
-DATE: ${dayOfWeek}, ${today}
-PERIOD: Last 24 hours
-TOTAL VOLUME: ${abbreviateNumber(totalVolIRR, 1, true)} IRR
-
-Share this volume milestone creatively. Add context, ask a question, or note the market activity.
-Keep it fresh and different from typical volume announcements!`;
-  }
-
-  return "";
+/** Coins traded in Iran, highest IRR volume first */
+function byVolume(data, label) {
+  const coins = data.filter((c) => c.has_iran && c.irr?.volume > 0).sort((a, b) => b.irr.volume - a.irr.volume);
+  if (!coins.length) throw new Error(`${label}: no coins traded in Iran`);
+  return coins;
 }
 
-/**
- * Create and post a tweet based on target type
- * @param {string} target - Tweet type ('trends' or 'vol')
- * @param {Array} data - Popular items data
- */
-export async function makeTweet(target, data) {
-  const platform = "twitter";
-
-  // Calculate total volume - use BigInt to avoid precision issues with large numbers
-  const totalVolIRR = Number(data.reduce((acc, item) => acc + BigInt(Math.round(item.irr?.volume || 0)), 0n));
-
-  // Build dynamic prompt with real data and date context
-  const prompt = buildTweetPrompt(target, data, totalVolIRR);
-
-  if (!prompt) {
-    return postSkipped(platform, target, `unknown target "${target}"`);
-  }
-
-  const phrase = await writeTweet(prompt, {
-    lineBreak: TWEET_LINE_BREAK,
-  });
-
-  if (!phrase) {
-    return postSkipped(platform, target, "AI returned empty tweet text");
-  }
-
-  const result = await tweet(phrase);
-
-  return postSuccess(platform, target, {
-    tweetId: result?.data?.id,
-    chars: phrase.length,
-    preview: phrase.slice(0, 120),
-    totalVolumeIrr: abbreviateNumber(totalVolIRR, 1, true),
-  });
+/** Exchanges with a reported volume. A null volume means no data, never zero. */
+async function exchangeRanking(interval) {
+  const data = await getRecap("exchange", interval);
+  const exchanges = data.filter((e) => e.volume != null).sort((a, b) => b.volume - a.volume);
+  const total = sum(exchanges, (e) => e.volume);
+  if (!total) throw new Error(`${interval} exchange recap: no volume reported`);
+  return { exchanges: exchanges.slice(0, 5), total };
 }
 
-/**
- * Create and post content to Telegram
- * @param {string} target - Content type
- * @param {Array} data - Data for the content
- */
-export async function makeTelegram(target, data) {
-  const platform = "telegram";
+const coinRow = (coin) => ({
+  name: coin.name_en,
+  price: "$" + numFormat(coin.usd?.price_avg ?? coin.usd?.price ?? 0),
+  volume: irr(coin.irr.volume),
+  icon: asset(coin.icon),
+});
 
-  if (!data?.length) {
-    return postSkipped(platform, target, "no market data");
-  }
-
-  // Total Trade Volume - use BigInt to avoid precision issues with large numbers
-  const totalVol = data
-    .filter((item) => item.has_iran)
-    .reduce((acc, item) => acc + BigInt(Math.round(item.irr.volume || 0)), 0n);
-
-  // Filter Data
-  const tokens = data
-    .filter((item) => item.has_iran)
-    .map((item) => ({
-      name: item.name_en,
-      price: "$" + numFormat(item.usd.price),
-      volume: abbreviateNumber(Math.round(item.irr.volume), 1, true) + " IRR",
-      icon: item.icon.startsWith('http') ? item.icon : `https://irancrypto.market/${item.icon}`,
-    }))
-    .slice(0, 10);
-
-  // Yesterday date
-  const date = moment().subtract(1, "day").format("YYYY-MM-DD");
-
-  // Create Image
-  const image = await createImageFromTemplate(
-    "table-coin-" + getRandomTheme(),
+const coinTable = (title, subtitle, coins, file) =>
+  createImage(
+    "table-coin",
     {
-      tokens,
-      headers: ["Token", "Average Price", "Traded Volume"],
-      title: "Daily Recap",
-      subtitle: `Total traded volume (24h): ${abbreviateNumber(
-        Number(totalVol),
-        0,
-        true
-      )} IRR`,
-      lastUpdate: date,
+      theme: THEMES[Math.floor(Math.random() * THEMES.length)],
+      title,
+      subtitle,
+      tokens: coins.slice(0, 10).map(coinRow),
+      lastUpdate: tehranDate(1),
     },
-    "daily-coins.jpg"
+    file
   );
 
-  if (!image) {
-    throw new Error("Image is not generated!");
-  }
+async function daily() {
+  const coins = byVolume(await getPopular(), "popular");
+  const total = sum(coins, (c) => c.irr.volume);
+  const top = rank(coins.slice(0, 3).map((c) => `${c.name_en}: ${irr(c.irr.volume)}`));
+  const image = await coinTable("Daily Recap", `Total traded volume (24h): ${irr(total, 0)}`, coins, "daily.jpg");
+  const hook = await openingLine(`Daily trading volume recap. Most traded: ${coins[0].name_en}.`);
 
-  // Caption Manually
-  const caption = `
-📈 Yesterday's Crypto Market Recap | ${date}
-
-📊 Total Traded Volume (24h): ${numFormat(Number(totalVol))} IRR
-
-🖥 Check the website for more details:
-<a href="https://irancrypto.market/popular/">irancrypto.market</a>
-
-🛎 Follow us on
-<a href="https://instagram.com/irancryptomarket">Instagram @irancryptomarket</a> |
-<a href="https://twitter.com/ircryptomarket">Twitter @ircryptomarket</a> |
-<a href="https://t.me/irancrypto_market">Telegram @irancrypto_market</a>
-`;
-
-  // Publish the image on Telegram channel
-  const channelId = getENV("TELEGRAM_CHANNEL_ID");
-  await bot.sendPhoto(
-    channelId,
-    image,
-    {
-      caption: caption,
-      parse_mode: "html",
-      disable_web_page_preview: true,
+  return {
+    images: [image],
+    texts: {
+      x: join(hook, `Iran crypto volume (24h): ${irr(total)}`, top, "#Crypto #Iran"),
+      telegram: join(
+        hook,
+        `📈 Crypto Market Recap | ${tehranDate(1)}`,
+        `📊 Total traded volume (24h): ${irr(total)}\n${top}`,
+        `🖥 ${SITE}/popular/`,
+        "🛎 Follow us\nhttps://instagram.com/irancryptomarket\nhttps://x.com/ircryptomarket"
+      ),
     },
-    {
-      filename: `daily-coins-${new Date().toISOString().slice(0, 10)}.jpg`,
-      contentType: "image/jpeg",
-    }
+  };
+}
+
+/** Rial price of one dollar as implied by each coin: IRR price / USD price */
+async function rate() {
+  const rates = byVolume(await getPopular(), "popular")
+    .filter((c) => c.irr.price > 0 && c.usd?.price > 0)
+    .slice(0, 8)
+    .map((c) => ({
+      symbol: c.symbol,
+      name: c.name_en,
+      icon: asset(c.icon),
+      usd: "$" + numFormat(c.usd.price),
+      rate: Math.round(c.irr.price / c.usd.price).toLocaleString("en-US"),
+    }));
+  if (!rates.length) throw new Error("rate: no coin has both IRR and USD prices");
+
+  const main = rates.find((r) => r.symbol === "USDT") ?? rates[0];
+  const headline = `1 USD = ${main.rate} IRR via ${main.name}`;
+  const image = await createImage(
+    "table-rate",
+    { rates, headline, lastUpdate: tehranDate() },
+    "rate.jpg"
   );
+  const hook = await openingLine("What the rial price of each major coin implies for the dollar exchange rate in Iran.");
+  const list = rates.slice(0, 4).map((r) => `${r.symbol}: ${r.rate}`).join("\n");
 
-  return postSuccess(platform, target, {
-    channelId,
-    recapDate: date,
-    tokenCount: tokens.length,
-    totalVolumeIrr: abbreviateNumber(Number(totalVol), 1, true),
-    imageFile: "daily-coins.jpg",
-  });
+  return {
+    images: [image],
+    texts: {
+      x: join(hook, `Implied rial per dollar\n${list}`, "#Crypto #Iran"),
+      telegram: join(hook, `💵 Implied rial per dollar | ${tehranDate()}`, list, `🖥 ${SITE}`),
+    },
+  };
 }
 
-/**
- * Build dynamic AI prompt for Instagram captions with real data and date context
- * @param {string} type - Caption type ('weekly-coin' or 'monthly-exchange')
- * @param {Array} data - Content data
- * @param {number} totalVol - Total volume
- * @returns {string} Dynamic prompt with real data
- */
-function buildInstagramPrompt(type, data, totalVol) {
-  const today = moment().format("MMMM D, YYYY");
-  const weekStart = moment().subtract(7, "days").format("MMM D");
-  const weekEnd = moment().format("MMM D, YYYY");
-  const monthName = moment().format("MMMM YYYY");
+async function weekly() {
+  const coins = byVolume(await getRecap("coin", "weekly"), "weekly coin recap");
+  const { exchanges, total } = await exchangeRanking("weekly");
+  const share = (e) => `${((e.volume / total) * 100).toFixed(1)}%`;
+  const coinTotal = sum(coins, (c) => c.irr.volume);
 
-  if (type === "weekly-coin") {
-    const top5 = data.slice(0, 5).map((item, i) => ({
-      rank: i + 1,
-      name: item.name_en,
-      volume: abbreviateNumber(item.irr?.volume || 0, 1, true),
-    }));
-
-    if (top5.length === 0) return "";
-
-    const leader = top5[0];
-    const leaderVol = data[0]?.irr?.volume || 0;
-    const leaderShare = totalVol > 0 ? Math.round(leaderVol / totalVol * 100) : 0;
-
-    return `Write an Instagram caption for our weekly crypto market recap in Iran.
-
-DATE: ${today}
-PERIOD: Week of ${weekStart} - ${weekEnd}
-
-TOP 5 TOKENS BY VOLUME:
-${top5.map(t => `${t.rank}. ${t.name} - ${t.volume} IRR`).join("\n")}
-
-HIGHLIGHTS:
-- Total weekly volume: ${abbreviateNumber(totalVol, 1, true)} IRR
-- ${leader.name} dominated with ${leaderShare}% of total volume
-- These are the most traded tokens this week
-
-Make it insightful and engaging. Mention the week dates, highlight the leader, share a market insight.`;
-  }
-
-  if (type === "monthly-exchange") {
-    const top5 = data.slice(0, 5).map((item, i) => ({
-      rank: i + 1,
-      name: item.name_en,
-      volume: abbreviateNumber(item.volume || 0, 1, true),
-    }));
-
-    if (top5.length === 0) return "";
-
-    const leader = top5[0];
-    const leaderShare = totalVol > 0 ? Math.round((data[0]?.volume || 0) / totalVol * 100) : 0;
-
-    return `Write an Instagram caption for our monthly exchange performance recap in Iran.
-
-DATE: ${today}
-PERIOD: ${monthName}
-
-TOP 5 EXCHANGES BY VOLUME:
-${top5.map(e => `${e.rank}. ${e.name} - ${e.volume} IRR`).join("\n")}
-
-HIGHLIGHTS:
-- Total monthly volume: ${abbreviateNumber(totalVol, 1, true)} IRR
-- ${leader.name} leads with ${leaderShare}% market share
-- These exchanges processed the most trades this month
-
-Make it insightful and engaging. Mention the month, highlight the competition, share exchange trends.`;
-  }
-
-  return "";
-}
-
-/**
- * Create and post content to Instagram
- * @param {string} target - Content type ('weekly-coin' or 'monthly-exchange')
- * @param {Array} data - Data for the content
- */
-export async function makeInstagram(target, data) {
-  const platform = "instagram";
-
-  if (target === "weekly-coin") {
-    const filteredData = data.filter((item) => item.has_iran);
-
-    if (filteredData.length === 0) {
-      return postSkipped(platform, target, "no coins with has_iran flag");
-    }
-
-    const totalVol = Number(filteredData
-      .reduce((acc, item) => acc + BigInt(Math.round(item.irr?.volume || 0)), 0n));
-
-    const tokens = filteredData
-      .map((item) => ({
-        name: item.name_en,
-        price: "$" + numFormat(item.usd?.price ?? 0),
-        volume: abbreviateNumber(Math.round(item.irr?.volume || 0), 1, true) + " IRR",
-        icon: item.icon.startsWith('http') ? item.icon : `https://irancrypto.market/${item.icon}`,
-      }))
-      .slice(0, 10);
-
-    // Create Image
-    const image = await createImageFromTemplate(
-      "table-coin-" + getRandomTheme(),
-      {
-        tokens,
-        headers: ["Token", "Average Price", "Traded Volume"],
-        title: "Weekly Recap",
-        subtitle: `Total traded volume in past week: ${abbreviateNumber(
-          Math.round(totalVol),
-          0,
-          true
-        )} IRR`,
-        lastUpdate: new Date().toISOString().slice(0, 10),
-      },
-      "weekly-coins.jpg"
-    );
-
-    if (!image) {
-      throw new Error("Image is not generated!");
-    }
-
-    const prompt = buildInstagramPrompt("weekly-coin", filteredData, totalVol);
-    if (!prompt) {
-      return postSkipped(platform, target, "could not build caption prompt (insufficient data)");
-    }
-
-    const caption = await writeCaption(prompt);
-    const publishResult = await publishImage(image, caption);
-
-    return postSuccess(platform, target, {
-      postType: "weekly-coin",
-      tokenCount: tokens.length,
-      totalVolumeIrr: abbreviateNumber(totalVol, 1, true),
-      instagramPostId: publishResult?.id,
-      instagramUrl: publishResult?.url ?? (publishResult?.code ? `https://instagram.com/p/${publishResult.code}` : undefined),
-      captionChars: caption?.length ?? 0,
-    });
-  }
-
-  if (target === "monthly-exchange") {
-    if (!data?.length) {
-      return postSkipped(platform, target, "no exchange data");
-    }
-
-    const totalVol = Number(data.reduce((acc, item) => acc + BigInt(Math.round(item.volume || 0)), 0n));
-
-    // Filter Data
-    const exchanges = data
-      .map((item) => ({
-        name: item.name_en,
-        volume: numFormat(Math.round(item.volume), 1, true) + " IRR",
-        logo: item.logo,
-      }))
-      .slice(0, 5);
-
-    // Create Image
-    const image = await createImageFromTemplate(
+  const images = [
+    await coinTable("Weekly Recap", `Total traded volume in past week: ${irr(coinTotal, 0)}`, coins, "weekly-coins.jpg"),
+    await createImage(
       "table-exchange-dark",
       {
-        exchanges,
-        title: "Exchanges Monthly Recap",
-        subtitle: `Total traded volume in past month: ${abbreviateNumber(
-          Math.round(totalVol),
-          0,
-          true
-        )} IRR`,
-        lastUpdate: new Date().toISOString().slice(0, 10),
+        title: "Exchange Market Share",
+        subtitle: "Past week, by traded volume",
+        exchanges: exchanges.map((e) => ({ name: e.name_en, volume: share(e), logo: asset(e.logo) })),
+        lastUpdate: tehranDate(1),
       },
-      "monthly-exchange.jpg"
-    );
+      "weekly-share.jpg"
+    ),
+  ];
+  const hook = await openingLine(`Weekly recap. Top coin: ${coins[0].name_en}. Top exchange: ${exchanges[0].name_en}.`);
+  const text = join(
+    hook,
+    `📈 This week in Iran's crypto market`,
+    `Most traded\n${rank(coins.slice(0, 3).map((c) => `${c.name_en}: ${irr(c.irr.volume)}`))}`,
+    `Exchange share\n${rank(exchanges.slice(0, 3).map((e) => `${e.name_en}: ${share(e)}`))}`
+  );
 
-    if (!image) {
-      throw new Error("Image is not generated!");
-    }
-
-    const prompt = buildInstagramPrompt("monthly-exchange", data, totalVol);
-    if (!prompt) {
-      return postSkipped(platform, target, "could not build caption prompt (insufficient data)");
-    }
-
-    const caption = await writeCaption(prompt);
-    const publishResult = await publishImage(image, caption);
-
-    return postSuccess(platform, target, {
-      postType: "monthly-exchange",
-      exchangeCount: exchanges.length,
-      totalVolumeIrr: abbreviateNumber(totalVol, 1, true),
-      instagramPostId: publishResult?.id,
-      instagramUrl: publishResult?.url ?? (publishResult?.code ? `https://instagram.com/p/${publishResult.code}` : undefined),
-      captionChars: caption?.length ?? 0,
-    });
-  }
-
-  return postSkipped(platform, target, `unknown target "${target}"`);
+  return {
+    images,
+    texts: {
+      instagram: join(text, "#Crypto #Iran #Bitcoin"),
+      telegram: join(text, `🖥 ${SITE}`),
+    },
+  };
 }
 
+async function monthly() {
+  const { exchanges, total } = await exchangeRanking("monthly");
+  const image = await createImage(
+    "table-exchange-dark",
+    {
+      title: "Exchanges Monthly Recap",
+      subtitle: `Total traded volume in past month: ${irr(total, 0)}`,
+      exchanges: exchanges.map((e) => ({ name: e.name_en, volume: irr(e.volume), logo: asset(e.logo) })),
+      lastUpdate: tehranDate(1),
+    },
+    "monthly-exchanges.jpg"
+  );
+  const hook = await openingLine(`Monthly exchange leaderboard. Leader: ${exchanges[0].name_en}.`);
+  const text = join(
+    hook,
+    "🏆 Iran's exchange leaderboard, past month",
+    rank(exchanges.map((e) => `${e.name_en}: ${irr(e.volume)}`)),
+    `Total: ${irr(total)}`
+  );
+
+  return {
+    images: [image],
+    texts: {
+      instagram: join(text, "#Crypto #Iran #Exchange"),
+      telegram: join(text, `🖥 ${SITE}`),
+    },
+  };
+}
+
+export const JOBS = { daily, rate, weekly, monthly };

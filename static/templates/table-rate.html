@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+	<link rel="stylesheet" href="https://use.typekit.net/sfb0qnc.css">
+</head>
+
+<body class="tk-halyard-display" style="width: 1024px; height: 1024px; background: white; margin:0; overflow: hidden;">
+	<div style="width: 850px; margin: 0 auto; color: #003940; text-align: center;">
+		<h1 style="font-size: 50px; font-weight: 400; margin: 40px 0 0;">Implied Rial per Dollar</h1>
+		<h2 style="color: #016A77; font-size: 34px; font-weight: 400; margin: 10px 0 40px;">{{headline}}</h2>
+
+		<table style="width:100%; font-weight:300; font-size:28px; text-align: left; line-height: 2.3; border-collapse: collapse;">
+			<tr style="border-bottom: 2px #003A40 solid;">
+				<th>Token</th>
+				<th>Price (USD)</th>
+				<th>IRR per USD</th>
+			</tr>
+			{{#each rates}}
+			<tr>
+				<td><img src="{{icon}}" alt="" style="width: 32px; height: 32px; margin-right: 10px; vertical-align: middle;">{{name}}</td>
+				<td>{{usd}}</td>
+				<td>{{rate}}</td>
+			</tr>
+			{{/each}}
+		</table>
+
+		<div style="margin-top:60px; display: flex; justify-content: space-between; align-items: center; text-align: left;">
+			<div>
+				<span style="font-size:25px;">@irancryptomarket</span><br>
+				<span style="font-size:18px;">IRR price / USD price, {{lastUpdate}}</span>
+			</div>
+			<img src="../images/logo-footer-dark.png" alt="IranCrypto" style="max-width: 300px; max-height: 68px;">
+		</div>
+	</div>
+</body>
+
+</html>
