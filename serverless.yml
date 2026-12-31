@@ -15,114 +15,50 @@ package:
     - '!./test/'
     - '!./tests/'
     - '!./test*.js'
-    - '!./auth/'
+    - '!./scripts/'
     - '!./writable/'
     - '!./README.md'
     - '!node_modules/puppeteer/.local-chromium/**'
 
 provider:
   name: aws
-  runtime: nodejs22.x
+  runtime: nodejs26.x
   stage: ${env:STAGE, 'prod'}
   region: ${env:AWS_REGION, 'eu-west-1'}
   timeout: 30
   memorySize: 1024
+  logRetentionInDays: 30
+  # Lambda adds timestamp, level and request ID to every console call
+  logs:
+    lambda:
+      logFormat: JSON
   environment:
     NODE_ENV: ${env:NODE_ENV, 'production'}
     STAGE: ${env:STAGE, 'prod'}
-  iam:
-    role:
-      statements:
-        - Effect: Allow
-          Action:
-            - dynamodb:Query
-            - dynamodb:GetItem
-            - dynamodb:PutItem
-            - dynamodb:UpdateItem
-            - dynamodb:DeleteItem
-            - dynamodb:Scan
-          Resource: "arn:aws:dynamodb:${self:provider.region}:*:table/${env:DYNAMODB_TABLE}"
-
-        - Effect: Allow
-          Action:
-            - lambda:GetLayerVersion
-          Resource:
-            - "arn:aws:lambda:${self:provider.region}:*:layer:chromium:*"
-            - "arn:aws:lambda:${self:provider.region}:*:layer:chromium-arm64:*"
-            - "arn:aws:lambda:eu-west-1:725824641220:layer:chromium:*"
-
 functions:
-  scheduler-midnight:
-    handler: scheduler.midnight
-    events:
-      - schedule: cron(29 20 * * ? *)
-    environment:
-      FUNCTION_NAME: scheduler-midnight
-      # IranCrypto API access
-      IRANCRYPTO_API_KEY: ${env:IRANCRYPTO_API_KEY}
-      # DynamoDB access
-      DYNAMODB_TABLE: ${env:DYNAMODB_TABLE}
-      # Scheduling timezone
-      SCHEDULE_TIMEZONE: ${env:SCHEDULE_TIMEZONE, 'Asia/Tehran'}
-      # Error tracking
-      SENTRY_DNS: ${env:SENTRY_DNS, ''}
-
-  poster:
-    handler: poster.handler
+  publisher:
+    handler: index.handler
+    timeout: 120
+    # An AWS retry would post twice; rerun a failed job by hand with {"job": "daily"}
+    maximumRetryAttempts: 0
     layers:
       - "${env:CHROMIUM_LAYER_ARN}"
     events:
-      - schedule: rate(1 hour)
+      # 09:00 Tehran (UTC+03:30, no daylight saving)
+      - schedule: cron(30 5 * * ? *)
     environment:
-      FUNCTION_NAME: poster
+      FUNCTION_NAME: publisher
       # IranCrypto API access
       IRANCRYPTO_API_KEY: ${env:IRANCRYPTO_API_KEY}
-      # DynamoDB access
-      DYNAMODB_TABLE: ${env:DYNAMODB_TABLE}
-      # AI Configuration (at least one provider API key required)
+      # Postiz publishing
+      POSTIZ_API_URL: ${env:POSTIZ_API_URL}
+      POSTIZ_API_KEY: ${env:POSTIZ_API_KEY}
+      POSTIZ_X_ID: ${env:POSTIZ_X_ID}
+      POSTIZ_TELEGRAM_ID: ${env:POSTIZ_TELEGRAM_ID}
+      POSTIZ_INSTAGRAM_ID: ${env:POSTIZ_INSTAGRAM_ID}
+      # Only "false" publishes; anything else creates drafts
+      DRY_RUN: ${env:DRY_RUN, 'true'}
+      # Optional AI opening line, any OpenAI-compatible API
+      AI_API_KEY: ${env:AI_API_KEY, ''}
+      AI_BASE_URL: ${env:AI_BASE_URL, 'https://api.openai.com/v1'}
       AI_MODEL: ${env:AI_MODEL, 'gpt-4o-mini'}
-      AI_PROVIDER: ${env:AI_PROVIDER, ''}
-      # AI Provider API Keys (set at least one)
-      OPENAI_API_KEY: ${env:OPENAI_API_KEY, ''}
-      OPENAI_ORGANIZATION: ${env:OPENAI_ORGANIZATION, ''}
-      OPENROUTER_API_KEY: ${env:OPENROUTER_API_KEY, ''}
-      DEEPSEEK_API_KEY: ${env:DEEPSEEK_API_KEY, ''}
-      GROQ_API_KEY: ${env:GROQ_API_KEY, ''}
-      TOGETHER_API_KEY: ${env:TOGETHER_API_KEY, ''}
-      # Twitter Configuration
-      TWITTER_ACCESS_TOKEN: ${env:TWITTER_ACCESS_TOKEN, ''}
-      TWITTER_REFRESH_TOKEN: ${env:TWITTER_REFRESH_TOKEN, ''}
-      TWITTER_CLIENT_ID: ${env:TWITTER_CLIENT_ID, ''}
-      TWITTER_CLIENT_SECRET: ${env:TWITTER_CLIENT_SECRET, ''}
-      TWITTER_CALLBACK_URL: ${env:TWITTER_CALLBACK_URL, ''}
-      # Instagram Configuration
-      IG_USERNAME: ${env:IG_USERNAME, ''}
-      IG_PASSWORD: ${env:IG_PASSWORD, ''}
-      IG_PROXY: ${env:IG_PROXY, ''}
-      IG_PRELOGIN: ${env:IG_PRELOGIN, 'false'}
-      IG_STORE_SESSION: ${env:IG_STORE_SESSION, 'true'}
-      AYRESHARE_API_KEY: ${env:AYRESHARE_API_KEY, ''}
-      # Telegram Configuration
-      TELEGRAM_BOT_TOKEN: ${env:TELEGRAM_BOT_TOKEN, ''}
-      TELEGRAM_CHANNEL_ID: ${env:TELEGRAM_CHANNEL_ID, ''}
-      # Error tracking
-      SENTRY_DNS: ${env:SENTRY_DNS, ''}
-  
-resources:
-  Resources:
-    ProjectTable:
-      Type: AWS::DynamoDB::Table
-      Properties:
-        TableName: ${env:DYNAMODB_TABLE}
-        AttributeDefinitions:
-          - AttributeName: id
-            AttributeType: S
-        KeySchema:
-          - AttributeName: id
-            KeyType: HASH
-        ProvisionedThroughput:
-          ReadCapacityUnits: 1
-          WriteCapacityUnits: 1
-
-# Serverless v4 has built-in dotenv support
-# No plugins needed for basic dotenv functionality

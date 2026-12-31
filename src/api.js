@@ -1,90 +1,37 @@
 /**
- * Iran Crypto Market API
- * https://irancrypto.market/api
+ * IranCrypto Market API (https://irancrypto.market/api)
+ * Both calls throw on empty or stale data, so nothing outdated gets posted.
  */
-import { getENV } from "./env.js";
+import { env } from "./env.js";
 
 const BASE_URL = "https://irancrypto.market/api/v1/";
-const REQUEST_TIMEOUT = 10000; // 10 seconds
+const MAX_AGE_HOURS = 24;
 
-/**
- * Make a request to the IranCrypto API
- * @param {string} method - API method endpoint
- * @param {object} params - Query parameters
- * @returns {Promise<object>} API response data
- * @throws {Error} When API request fails
- */
-async function request(method, params = {}) {
-  const apiKey = getENV("IRANCRYPTO_API_KEY");
-  if (!apiKey) {
-    throw new Error("IRANCRYPTO_API_KEY environment variable is required");
-  }
-
-  let requestUrl = BASE_URL + method;
-
-  // Add query parameters
-  if (Object.keys(params).length > 0) {
-    const queryParams = new URLSearchParams(params);
-    requestUrl += "?" + queryParams.toString();
-  }
-
-  // Send request
-  const response = await fetch(requestUrl, {
+async function request(path) {
+  const response = await fetch(BASE_URL + path, {
     headers: {
       Language: "en",
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      // User-agent added to bypass Cloudflare's bot protection
+      Authorization: `Bearer ${env("IRANCRYPTO_API_KEY")}`,
+      // Browser user agent, to get past bot protection
       "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
     },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+    signal: AbortSignal.timeout(10000),
   });
+  if (!response.ok) throw new Error(`IranCrypto API /${path}: ${response.status} ${response.statusText}`);
 
-  // Handle non-200 responses
-  if (!response.ok) {
-    const errorText = await response.text();
-    console.error(`IranCrypto API Error (${response.status}):`, errorText);
-    throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+  const body = await response.json();
+  const items = Array.isArray(body) ? body : body?.data;
+  if (!items?.length) throw new Error(`IranCrypto API /${path}: no data`);
+
+  // /popular sends last_update as { date, timestamp }. Items without a date cannot be checked.
+  const updated = items[0].last_update?.date ?? items[0].last_update;
+  if (updated && Date.now() - new Date(updated) > MAX_AGE_HOURS * 3600000) {
+    throw new Error(`IranCrypto API /${path}: data is stale (${updated})`);
   }
-
-  return response.json();
+  return items;
 }
 
-/**
- * Popular Cryptos in Iran by 24h volume
- * @returns {object[]}
- */
-export async function getPopular() {
-  return await request("popular");
-}
+export const getPopular = () => request("popular");
 
-/**
- * Exchanges transactions volume in Iran by 24h volume
- * @returns {object[]}
- */
-export async function getExchanges() {
-  return await request("exchanges");
-}
-
-/**
- * Get recap data for most traded tokens or exchanges
- * @param {string} type - Type of recap ('exchange' or 'coin')
- * @param {string} interval - Time interval ('weekly' or 'monthly')
- * @returns {Promise<object[]>} Array of recap data
- * @throws {Error} When parameters are invalid or API fails
- */
-export async function getRecap(type, interval) {
-  // Validate parameters
-  const validTypes = ['exchange', 'coin'];
-  const validIntervals = ['weekly', 'monthly'];
-
-  if (!validTypes.includes(type)) {
-    throw new Error(`Invalid type: ${type}. Must be one of: ${validTypes.join(', ')}`);
-  }
-
-  if (!validIntervals.includes(interval)) {
-    throw new Error(`Invalid interval: ${interval}. Must be one of: ${validIntervals.join(', ')}`);
-  }
-
-  return await request("recap", { type, interval, limit: 50 });
-}
+/** @param {"coin"|"exchange"} type @param {"weekly"|"monthly"} interval */
+export const getRecap = (type, interval) => request(`recap?type=${type}&interval=${interval}&limit=50`);
