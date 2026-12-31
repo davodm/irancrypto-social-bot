@@ -1,6 +1,6 @@
 {
   "name": "irancrypto-social-bot",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "IranCrypto.market social bot which send daily stats and trends to different platforms",
   "type": "module",
   "main": "index.js",
