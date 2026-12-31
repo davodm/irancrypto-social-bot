@@ -1,6 +1,6 @@
 {
   "name": "irancrypto-social-bot",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "IranCrypto.market social bot which send daily stats and trends to different platforms",
   "type": "module",
   "main": "index.js",
@@ -31,7 +31,7 @@
   "homepage": "https://github.com/davodm/irancrypto-social-bot#readme",
   "dependencies": {
     "handlebars": "^4.7.8",
-    "puppeteer-core": "^24.33.0"
+    "puppeteer-core": "26.0.0"
   },
   "engines": {
     "node": ">=26.0.0"
