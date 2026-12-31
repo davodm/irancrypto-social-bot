@@ -65,7 +65,7 @@ The project automatically deploys Chromium layers for Puppeteer with version aut
 npm run deploy:chromium
 
 # Force a specific Chromium version
-./scripts/deploy-chromium-layer.sh --chromium 143.0.0
+./scripts/deploy-chromium-layer.sh --chromium 158.0.1
 
 # Custom profile and region
 ./scripts/deploy-chromium-layer.sh --profile production --region us-east-1

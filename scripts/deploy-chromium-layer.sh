@@ -31,7 +31,7 @@ usage() {
     echo "EXAMPLES:"
     echo "  $0                                    # Auto-detect chromium version"
     echo "  $0 --profile myprofile --region us-east-1"
-    echo "  $0 --chromium 143.0.0                 # Force specific version"
+    echo "  $0 --chromium 158.0.1                 # Force specific version"
     exit 0
 }
 
@@ -62,96 +62,10 @@ echo "Region: $REGION"
 echo "Account: $ACCOUNT_ID"
 echo
 
-# Function to get Chromium version from web (pptr.dev)
-fetch_chromium_version_from_web() {
-    local puppeteer_version="$1"
-    local major_minor=$(echo "$puppeteer_version" | cut -d'.' -f1-2)
-    
-    echo -e "${YELLOW}Fetching version mapping from pptr.dev...${NC}" >&2
-    
-    # Try to fetch the supported browsers page and extract Chrome version
-    local html
-    html=$(curl -s --max-time 10 "https://pptr.dev/supported-browsers" 2>/dev/null || echo "")
-    
-    if [[ -n "$html" ]]; then
-        # Look for the puppeteer version in the table and extract Chrome version
-        # The format is like: Puppeteer v24.33.0 ... Chrome for Testing 143.0.7499.42
-        local chrome_version
-        # Using sed for macOS compatibility instead of grep -oP
-        chrome_version=$(echo "$html" | grep "Puppeteer v${major_minor}" | grep -o "Chrome for Testing[^0-9]*[0-9]*" | head -1 | grep -o '[0-9]*$')
-        
-        if [[ -n "$chrome_version" ]]; then
-            echo -e "${GREEN}Found Chrome ${chrome_version} for Puppeteer ${major_minor}.x from web${NC}" >&2
-            echo "${chrome_version}.0.0"
-            return 0
-        fi
-    fi
-    
-    return 1
-}
-
-# Hardcoded fallback mapping (based on https://pptr.dev/supported-browsers)
-get_chromium_version_fallback() {
-    local puppeteer_version="$1"
-    local major_minor=$(echo "$puppeteer_version" | cut -d'.' -f1-2)
-    
-    echo -e "${YELLOW}Using fallback version mapping...${NC}" >&2
-    
-    case $major_minor in
-        # Puppeteer 24.33+ -> Chrome 143
-        "24.33"|"24.32"|"24.31"|"24.30"|"24.29"|"24.27"|"24.26"|"24.25"|"24.23") echo "143.0.0" ;;
-        # Puppeteer 24.22-24.19 -> Chrome 140
-        "24.22"|"24.21"|"24.20"|"24.19") echo "140.0.0" ;;
-        # Puppeteer 24.17-24.15 -> Chrome 138/139
-        "24.18"|"24.17"|"24.16"|"24.15"|"24.14"|"24.13"|"24.12"|"24.11") echo "138.0.0" ;;
-        # Puppeteer 24.10-24.8 -> Chrome 137
-        "24.10"|"24.9"|"24.8") echo "137.0.0" ;;
-        # Puppeteer 24.7-24.6 -> Chrome 135
-        "24.7"|"24.6") echo "135.0.0" ;;
-        # Puppeteer 24.5-24.4 -> Chrome 134
-        "24.5"|"24.4") echo "134.0.0" ;;
-        # Puppeteer 24.3-24.2 -> Chrome 133
-        "24.3"|"24.2") echo "133.0.0" ;;
-        # Puppeteer 24.1-24.0 -> Chrome 131/132
-        "24.1"|"24.0") echo "131.0.0" ;;
-        # Puppeteer 23.x -> Chrome 127-131
-        "23.11"|"23.10"|"23.9"|"23.8") echo "131.0.0" ;;
-        "23.7"|"23.6") echo "130.0.0" ;;
-        "23.5"|"23.4"|"23.3") echo "129.0.0" ;;
-        "23.2"|"23.1"|"23.0") echo "127.0.0" ;;
-        # Puppeteer 22.x -> Chrome 123-127
-        "22.15"|"22.14") echo "127.0.0" ;;
-        "22.13"|"22.12"|"22.11") echo "126.0.0" ;;
-        "22.10"|"22.9") echo "125.0.0" ;;
-        "22.8"|"22.7") echo "124.0.0" ;;
-        "22.6"|"22.5"|"22.4"|"22.3"|"22.2") echo "123.0.0" ;;
-        # Default to latest known working version
-        *) echo "143.0.0" ;;
-    esac
-}
-
-# Auto-detect Chromium version if not specified
+# Newest @sparticuz/chromium release with the same Chrome major as the installed Puppeteer
 if [[ -z "$CHROMIUM_VERSION" ]]; then
-    echo -e "${YELLOW}Detecting Puppeteer version...${NC}"
-    
-    PUPPETEER_VERSION=$(node -p "
-        try { 
-            const pkg = require('./package.json');
-            const ver = pkg.dependencies['puppeteer-core'] || pkg.dependencies['puppeteer'] || '';
-            ver.replace(/[^0-9.]/g, '');
-        } catch { '' }
-    " 2>/dev/null)
-    
-    if [[ -z "$PUPPETEER_VERSION" ]]; then
-        echo -e "${RED}Error: Could not detect puppeteer version${NC}"
-        exit 1
-    fi
-    
-    echo -e "${GREEN}Detected Puppeteer: $PUPPETEER_VERSION${NC}"
-    
-    # Try fetching from web first, fallback to hardcoded
-    CHROMIUM_VERSION=$(fetch_chromium_version_from_web "$PUPPETEER_VERSION") || \
-    CHROMIUM_VERSION=$(get_chromium_version_fallback "$PUPPETEER_VERSION")
+    CHROME_MAJOR=$(node --input-type=module -e 'import { PUPPETEER_REVISIONS as r } from "puppeteer-core"; console.log(r.chrome.split(".")[0])')
+    CHROMIUM_VERSION=$(npm view "@sparticuz/chromium@${CHROME_MAJOR}" version --json | node -p '[JSON.parse(require("fs").readFileSync(0))].flat().pop()')
 fi
 
 echo -e "${GREEN}Using Chromium: $CHROMIUM_VERSION${NC}"
@@ -180,8 +94,8 @@ for ARCH in x64 arm64; do
     # Download
     echo -e "${YELLOW}Downloading ${LAYER_ZIP}...${NC}"
     if ! curl -L -f -o "${LAYER_ZIP}" "${DOWNLOAD_URL}" 2>/dev/null; then
-        echo -e "${RED}Failed to download ${ARCH} layer. Skipping...${NC}"
-        continue
+        echo -e "${RED}Failed to download ${ARCH} layer${NC}"
+        exit 1
     fi
     
     # Upload to S3
@@ -199,7 +113,7 @@ for ARCH in x64 arm64; do
         --layer-name "$LAYER_NAME" \
         --description "Chromium v${CHROMIUM_VERSION} (${ARCH})" \
         --content "S3Bucket=${BUCKET_NAME},S3Key=${S3_KEY}" \
-        --compatible-runtimes "nodejs20.x" "nodejs22.x" "nodejs24.x" \
+        --compatible-runtimes "nodejs20.x" "nodejs22.x" "nodejs24.x" "nodejs26.x" \
         --compatible-architectures "$LAMBDA_ARCH" \
         --region "${REGION}" $AWS_OPTS)
     
